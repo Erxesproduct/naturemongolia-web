@@ -10,9 +10,17 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { EBarimtReceiptCard } from '@/components/EBarimtReceiptCard';
+import { EBarimtSelector } from '@/components/EBarimtSelector';
 import { ProductModal } from '@/components/ProductModal';
 import { QPayPanel } from '@/components/QPayPanel';
 import { useStore } from '@/context/StoreContext';
+import {
+  buildEBarimtReceipt,
+  isValidMongolianTin,
+  type EBarimtReceipt,
+  type EBarimtSelection,
+} from '@/lib/ebarimt';
 import { formatMNT } from '@/lib/erxes';
 import { createQPayInvoice, type QPayInvoice } from '@/lib/qpay';
 
@@ -36,14 +44,24 @@ export function CartCheckoutDrawer() {
   const [customerName, setCustomerName] = useState('');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
+  const [ebarimt, setEbarimt] = useState<EBarimtSelection>({
+    type: 'individual',
+    orgTin: '',
+    orgName: '',
+  });
   const [pendingOrderNumber, setPendingOrderNumber] = useState('');
   const [pendingInvoice, setPendingInvoice] = useState<QPayInvoice | null>(null);
+  const [issuedReceipt, setIssuedReceipt] = useState<EBarimtReceipt | null>(null);
   const [formError, setFormError] = useState('');
 
   const handleProceedToPayment = () => {
     setFormError('');
     if (!customerName.trim() || !phone.trim() || !address.trim()) {
       setFormError('Нэр, утасны дугаар болон хүргэлтийн хаягаа оруулна уу.');
+      return;
+    }
+    if (ebarimt.type === 'organization' && !isValidMongolianTin(ebarimt.orgTin)) {
+      setFormError('Байгууллагын 7 оронтой ТТД-г зөв оруулна уу.');
       return;
     }
 
@@ -58,6 +76,13 @@ export function CartCheckoutDrawer() {
   };
 
   const handleConfirmQPay = () => {
+    const receipt = buildEBarimtReceipt({
+      orderNumber: pendingOrderNumber,
+      selection: ebarimt,
+      subtotalMnt,
+      deliveryFeeMnt: 0,
+    });
+    setIssuedReceipt(receipt);
     clearCart();
     setStep('done');
   };
@@ -215,6 +240,7 @@ export function CartCheckoutDrawer() {
                       />
                     </div>
                   </div>
+                  <EBarimtSelector value={ebarimt} onChange={setEbarimt} />
                   {formError && (
                     <div className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
                       {formError}
@@ -232,15 +258,18 @@ export function CartCheckoutDrawer() {
               )}
 
               {step === 'done' && (
-                <div className="rounded-2xl bg-sky-950 p-5 text-white">
-                  <div className="flex items-center gap-2 text-emerald-400">
-                    <CheckCircle2 className="h-5 w-5" />
-                    <span className="text-sm font-bold">QPay төлбөр баталгаажлаа!</span>
+                <div className="space-y-4">
+                  <div className="rounded-2xl bg-sky-950 p-5 text-white">
+                    <div className="flex items-center gap-2 text-emerald-400">
+                      <CheckCircle2 className="h-5 w-5" />
+                      <span className="text-sm font-bold">QPay төлбөр баталгаажлаа!</span>
+                    </div>
+                    <p className="mt-2 text-xs text-sky-200">
+                      Захиалгын дугаар:{' '}
+                      <strong className="font-mono text-white">{pendingOrderNumber}</strong>
+                    </p>
                   </div>
-                  <p className="mt-2 text-xs text-sky-200">
-                    Захиалгын дугаар:{' '}
-                    <strong className="font-mono text-white">{pendingOrderNumber}</strong>
-                  </p>
+                  {issuedReceipt && <EBarimtReceiptCard receipt={issuedReceipt} />}
                 </div>
               )}
             </div>
