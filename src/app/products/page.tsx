@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Search } from 'lucide-react';
 import { ProductCard } from '@/components/ProductCard';
@@ -9,21 +9,29 @@ import { CATEGORIES, PRODUCTS, type CategoryId } from '@/data/catalog';
 
 function ProductsContent() {
   const searchParams = useSearchParams();
-  const initialCategory = (searchParams.get('category') as CategoryId) || 'all';
-  const validInitial = CATEGORIES.some((c) => c.id === initialCategory)
-    ? initialCategory
+  const paramCategory = (searchParams.get('category') as CategoryId) || 'all';
+  const validCategory: CategoryId = CATEGORIES.some((c) => c.id === paramCategory)
+    ? paramCategory
     : 'all';
 
   const { addToCart, setSelectedProduct } = useStore();
-  const [category, setCategory] = useState<CategoryId>(validInitial);
+  const [category, setCategory] = useState<CategoryId>(validCategory);
   const [brandFilter, setBrandFilter] = useState<'all' | 'Nature' | 'Siemens'>('all');
+  const [onlyDiscounted, setOnlyDiscounted] = useState(false);
   const [query, setQuery] = useState('');
+
+  useEffect(() => {
+    setCategory(validCategory);
+  }, [validCategory]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return PRODUCTS.filter((p) => {
       if (category !== 'all' && p.categoryId !== category) return false;
       if (brandFilter !== 'all' && p.brand !== brandFilter) return false;
+      if (onlyDiscounted && !(p.originalPriceMnt && p.originalPriceMnt > p.priceMnt)) {
+        return false;
+      }
       if (
         q &&
         !p.name.toLowerCase().includes(q) &&
@@ -34,17 +42,17 @@ function ProductsContent() {
       }
       return true;
     });
-  }, [category, brandFilter, query]);
+  }, [category, brandFilter, onlyDiscounted, query]);
 
   return (
-    <main className="mx-auto max-w-7xl px-4 py-10 sm:px-6">
+    <main className="mx-auto max-w-[1440px] px-4 py-10 sm:px-6 lg:px-10">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-extrabold text-slate-950 sm:text-3xl">
             Бүх бүтээгдэхүүн
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            Nature болон Siemens ус цэвэршүүлэгч, запас шүүлтүүр, ус халаагч ({filtered.length})
+            Nature & Siemens ус цэвэршүүлэгч, запас шүүлтүүр, ус халаагч ({filtered.length})
           </p>
         </div>
 
@@ -62,7 +70,7 @@ function ProductsContent() {
 
       <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap gap-2">
-          {CATEGORIES.map((cat) => (
+          {CATEGORIES.filter((c) => c.id !== 'service').map((cat) => (
             <button
               key={cat.id}
               type="button"
@@ -78,21 +86,35 @@ function ProductsContent() {
           ))}
         </div>
 
-        <div className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white p-1">
-          {(['all', 'Nature', 'Siemens'] as const).map((b) => (
-            <button
-              key={b}
-              type="button"
-              onClick={() => setBrandFilter(b)}
-              className={`cursor-pointer rounded-lg px-3 py-1 text-xs font-bold transition-colors ${
-                brandFilter === b
-                  ? 'bg-sky-100 text-sky-900'
-                  : 'text-slate-500 hover:text-slate-900'
-              }`}
-            >
-              {b === 'all' ? 'Бүх брэнд' : b}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setOnlyDiscounted((v) => !v)}
+            className={`cursor-pointer rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors ${
+              onlyDiscounted
+                ? 'border-rose-600 bg-rose-600 text-white'
+                : 'border-slate-200 bg-white text-rose-600 hover:border-rose-400'
+            }`}
+          >
+            Хямдралтай
+          </button>
+
+          <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1">
+            {(['all', 'Nature', 'Siemens'] as const).map((b) => (
+              <button
+                key={b}
+                type="button"
+                onClick={() => setBrandFilter(b)}
+                className={`cursor-pointer rounded-lg px-3 py-1 text-xs font-bold transition-colors ${
+                  brandFilter === b
+                    ? 'bg-sky-100 text-sky-900'
+                    : 'text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                {b === 'all' ? 'Бүх брэнд' : b}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -122,7 +144,7 @@ export default function ProductsPage() {
   return (
     <Suspense
       fallback={
-        <main className="mx-auto max-w-7xl px-4 py-12 text-sm text-slate-500 sm:px-6">
+        <main className="mx-auto max-w-[1440px] px-4 py-12 text-sm text-slate-500 sm:px-6 lg:px-10">
           Бүтээгдэхүүн ачаалж байна...
         </main>
       }
