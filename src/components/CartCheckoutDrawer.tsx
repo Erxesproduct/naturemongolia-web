@@ -8,23 +8,31 @@ import {
   Plus,
   ShoppingBag,
   Trash2,
+  Truck,
   X,
 } from 'lucide-react';
 import { EBarimtReceiptCard } from '@/components/EBarimtReceiptCard';
 import { EBarimtSelector } from '@/components/EBarimtSelector';
+import { OrderStatusTracker } from '@/components/OrderStatusTracker';
 import { ProductModal } from '@/components/ProductModal';
 import { QPayPanel } from '@/components/QPayPanel';
 import { useStore } from '@/context/StoreContext';
+import { BRAND } from '@/data/brand';
+import {
+  calculateDeliveryFee,
+  DELIVERY_ZONES,
+  qualifiesForFreeUbDelivery,
+  type DeliveryZoneId,
+} from '@/data/delivery';
 import {
   buildEBarimtReceipt,
   isValidMongolianTin,
-  type EBarimtReceipt,
   type EBarimtSelection,
 } from '@/lib/ebarimt';
 import { formatMNT } from '@/lib/erxes';
 import { createQPayInvoice, type QPayInvoice } from '@/lib/qpay';
 
-type DrawerStep = 'cart' | 'checkout' | 'payment' | 'done';
+type DrawerStep = 'cart' | 'checkout' | 'payment' | 'receipt';
 
 export function CartCheckoutDrawer() {
   const {
@@ -38,12 +46,16 @@ export function CartCheckoutDrawer() {
     clearCart,
     selectedProduct,
     setSelectedProduct,
+    lastOrder,
+    setLastOrder,
+    advanceLastOrderStatus,
   } = useStore();
 
   const [step, setStep] = useState<DrawerStep>('cart');
   const [customerName, setCustomerName] = useState('');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
+  const [zoneId, setZoneId] = useState<DeliveryZoneId>('ub-central');
   const [ebarimt, setEbarimt] = useState<EBarimtSelection>({
     type: 'individual',
     orgTin: '',
@@ -51,13 +63,24 @@ export function CartCheckoutDrawer() {
   });
   const [pendingOrderNumber, setPendingOrderNumber] = useState('');
   const [pendingInvoice, setPendingInvoice] = useState<QPayInvoice | null>(null);
-  const [issuedReceipt, setIssuedReceipt] = useState<EBarimtReceipt | null>(null);
   const [formError, setFormError] = useState('');
+
+  const deliveryLines = items.map((i) => ({
+    quantity: i.quantity,
+    isReplacementFilter: i.product.isReplacementFilter,
+  }));
+  const isFreeUb = qualifiesForFreeUbDelivery(deliveryLines);
+  const deliveryFeeMnt = calculateDeliveryFee(zoneId, deliveryLines);
+  const grandTotalMnt = subtotalMnt + deliveryFeeMnt;
 
   const handleProceedToPayment = () => {
     setFormError('');
-    if (!customerName.trim() || !phone.trim() || !address.trim()) {
-      setFormError('Нэр, утасны дугаар болон хүргэлтийн хаягаа оруулна уу.');
+    if (!customerName.trim() || !phone.trim()) {
+      setFormError('Нэр болон холбогдох утасны дугаараа оруулна уу.');
+      return;
+    }
+    if (zoneId !== 'pickup' && !address.trim()) {
+      setFormError('Хүргэлтийн хаягаа дэлгэрэнгүй оруулна уу.');
       return;
     }
     if (ebarimt.type === 'organization' && !isValidMongolianTin(ebarimt.orgTin)) {
@@ -68,7 +91,7 @@ export function CartCheckoutDrawer() {
     const orderNum = `NM-${Date.now().toString().slice(-6)}`;
     const invoice = createQPayInvoice({
       orderNumber: orderNum,
-      amountMnt: subtotalMnt,
+      amountMnt: grandTotalMnt,
     });
     setPendingOrderNumber(orderNum);
     setPendingInvoice(invoice);
@@ -76,15 +99,31 @@ export function CartCheckoutDrawer() {
   };
 
   const handleConfirmQPay = () => {
+    if (!pendingInvoice) return;
     const receipt = buildEBarimtReceipt({
       orderNumber: pendingOrderNumber,
       selection: ebarimt,
       subtotalMnt,
-      deliveryFeeMnt: 0,
+      deliveryFeeMnt,
     });
-    setIssuedReceipt(receipt);
+
+    setLastOrder({
+      orderNumber: pendingOrderNumber,
+      customerName: customerName.trim(),
+      phone: phone.trim(),
+      address:
+        zoneId === 'pickup' ? `Өөрөө авах (${BRAND.address})` : address.trim(),
+      zoneId,
+      items: [...items],
+      subtotalMnt,
+      deliveryFeeMnt,
+      totalMnt: grandTotalMnt,
+      qpayInvoice: pendingInvoice,
+      receipt,
+      status: 'paid',
+    });
     clearCart();
-    setStep('done');
+    setStep('receipt');
   };
 
   return (
@@ -122,9 +161,9 @@ export function CartCheckoutDrawer() {
                 )}
                 <h2 className="text-base font-bold text-slate-900">
                   {step === 'cart' && 'Миний сагс'}
-                  {step === 'checkout' && 'Захиалгын мэдээлэл'}
+                  {step === 'checkout' && 'Хүргэлт & eBarimt'}
                   {step === 'payment' && 'QPay төлбөр'}
-                  {step === 'done' && 'Төлбөр баталгаажлаа'}
+                  {step === 'receipt' && 'Захиалгын баримт'}
                 </h2>
               </div>
 
@@ -152,62 +191,88 @@ export function CartCheckoutDrawer() {
                       <p className="mt-1 max-w-xs text-xs text-slate-500">
                         Nature болон Siemens брэндийн ус цэвэршүүлэгч, шүүлтүүр, ус халаагчаас сонгоорой.
                       </p>
+                      {lastOrder && (
+                        <button
+                          type="button"
+                          onClick={() => setStep('receipt')}
+                          className="mt-5 cursor-pointer rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-700 hover:border-sky-700"
+                        >
+                          Сүүлийн захиалга харах ({lastOrder.orderNumber})
+                        </button>
+                      )}
                     </div>
                   ) : (
-                    <ul className="space-y-3">
-                      {items.map(({ product, quantity }) => (
-                        <li
-                          key={product.id}
-                          className="flex gap-3 rounded-2xl border border-slate-200 p-3"
-                        >
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src={product.imageUrl}
-                            alt={product.name}
-                            className="h-16 w-16 shrink-0 rounded-xl bg-slate-50 object-contain p-1"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="line-clamp-2 text-xs font-semibold text-slate-900">
-                              {product.name}
-                            </div>
-                            <div className="mt-1 text-xs font-bold text-sky-800">
-                              {formatMNT(product.priceMnt)}
-                            </div>
-                            <div className="mt-2 flex items-center justify-between">
-                              <div className="inline-flex items-center rounded-lg border border-slate-200">
+                    <div className="space-y-4">
+                      <div className="rounded-xl bg-sky-950 px-3.5 py-2.5 text-xs text-white">
+                        {isFreeUb ? (
+                          <span className="flex items-center gap-1.5 text-emerald-400">
+                            <Truck className="h-4 w-4" />
+                            Улаанбаатар хот дотор ҮНЭГҮЙ хүргэлтийн эрх нээгдлээ!
+                          </span>
+                        ) : (
+                          <span>
+                            Запас шүүлтүүр <strong>2+ ширхэг</strong> болговол УБ дотор хүргэлт үнэгүй!
+                          </span>
+                        )}
+                      </div>
+
+                      <ul className="space-y-3">
+                        {items.map(({ product, quantity }) => (
+                          <li
+                            key={product.id}
+                            className="flex gap-3 rounded-2xl border border-slate-200 p-3"
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={product.imageUrl}
+                              alt={product.name}
+                              className="h-16 w-16 shrink-0 rounded-xl bg-slate-50 object-contain p-1"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="line-clamp-2 text-xs font-semibold text-slate-900">
+                                {product.name}
+                              </div>
+                              <div className="mt-1 text-xs font-bold text-sky-800">
+                                {formatMNT(product.priceMnt)}
+                              </div>
+
+                              <div className="mt-2 flex items-center justify-between">
+                                <div className="inline-flex items-center rounded-lg border border-slate-200">
+                                  <button
+                                    type="button"
+                                    onClick={() => updateQuantity(product.id, -1)}
+                                    className="flex h-7 w-7 cursor-pointer items-center justify-center text-slate-600 hover:bg-slate-100"
+                                    aria-label="Тоо хасах"
+                                  >
+                                    <Minus className="h-3 w-3" />
+                                  </button>
+                                  <span className="px-2.5 text-xs font-semibold">
+                                    {quantity}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => updateQuantity(product.id, 1)}
+                                    className="flex h-7 w-7 cursor-pointer items-center justify-center text-slate-600 hover:bg-slate-100"
+                                    aria-label="Тоо нэмэх"
+                                  >
+                                    <Plus className="h-3 w-3" />
+                                  </button>
+                                </div>
+
                                 <button
                                   type="button"
-                                  onClick={() => updateQuantity(product.id, -1)}
-                                  className="flex h-7 w-7 cursor-pointer items-center justify-center text-slate-600 hover:bg-slate-100"
-                                  aria-label="Тоо хасах"
+                                  onClick={() => removeItem(product.id)}
+                                  className="cursor-pointer text-slate-400 hover:text-rose-600"
+                                  aria-label="Устгах"
                                 >
-                                  <Minus className="h-3 w-3" />
-                                </button>
-                                <span className="px-2.5 text-xs font-semibold">
-                                  {quantity}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => updateQuantity(product.id, 1)}
-                                  className="flex h-7 w-7 cursor-pointer items-center justify-center text-slate-600 hover:bg-slate-100"
-                                  aria-label="Тоо нэмэх"
-                                >
-                                  <Plus className="h-3 w-3" />
+                                  <Trash2 className="h-4 w-4" />
                                 </button>
                               </div>
-                              <button
-                                type="button"
-                                onClick={() => removeItem(product.id)}
-                                className="cursor-pointer text-slate-400 hover:text-rose-600"
-                                aria-label="Устгах"
-                              >
-                                <Trash2 className="h-4 w-4" />
-                              </button>
                             </div>
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
                   )}
                 </>
               )}
@@ -231,16 +296,54 @@ export function CartCheckoutDrawer() {
                         placeholder="Утасны дугаар (ж: 77770408) *"
                         className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-sky-700"
                       />
-                      <textarea
-                        rows={2}
-                        value={address}
-                        onChange={(e) => setAddress(e.target.value)}
-                        placeholder="Дүүрэг, хороо, байр, орц, давхар, тоот, орцны код *"
-                        className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-sky-700"
-                      />
+                      {zoneId !== 'pickup' && (
+                        <textarea
+                          rows={2}
+                          value={address}
+                          onChange={(e) => setAddress(e.target.value)}
+                          placeholder="Байр, орц, давхар, хаалганы тоот, орцны код *"
+                          className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs outline-none focus:border-sky-700"
+                        />
+                      )}
                     </div>
                   </div>
+
+                  <div className="rounded-2xl border border-slate-200 p-4">
+                    <h3 className="text-sm font-bold text-slate-900">Хүргэлтийн бүс</h3>
+                    <div className="mt-3 space-y-2">
+                      {DELIVERY_ZONES.map((zone) => {
+                        const fee = calculateDeliveryFee(zone.id, deliveryLines);
+                        const selected = zoneId === zone.id;
+                        return (
+                          <button
+                            key={zone.id}
+                            type="button"
+                            onClick={() => setZoneId(zone.id)}
+                            className={`w-full cursor-pointer rounded-xl border p-3 text-left transition-colors ${
+                              selected
+                                ? 'border-sky-900 bg-sky-900/5'
+                                : 'border-slate-200 hover:border-slate-400'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-slate-900">
+                                {zone.name}
+                              </span>
+                              <span className="text-xs font-bold text-sky-700">
+                                {fee === 0 ? 'Үнэгүй' : formatMNT(fee)}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-[11px] text-slate-500">
+                              {zone.eta} · {zone.description}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
                   <EBarimtSelector value={ebarimt} onChange={setEbarimt} />
+
                   {formError && (
                     <div className="rounded-xl bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
                       {formError}
@@ -250,26 +353,42 @@ export function CartCheckoutDrawer() {
               )}
 
               {step === 'payment' && pendingInvoice && (
-                <QPayPanel
-                  invoice={pendingInvoice}
-                  isPaid={false}
-                  onConfirmPayment={handleConfirmQPay}
-                />
+                <div className="space-y-4">
+                  <QPayPanel
+                    invoice={pendingInvoice}
+                    isPaid={false}
+                    onConfirmPayment={handleConfirmQPay}
+                  />
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-600">
+                    Төлбөр баталгаажмагц таны <strong>eBarimt</strong> цахим баримт болон хүргэлтийн захиалга автоматаар үүснэ.
+                  </div>
+                </div>
               )}
 
-              {step === 'done' && (
+              {step === 'receipt' && lastOrder && (
                 <div className="space-y-4">
-                  <div className="rounded-2xl bg-sky-950 p-5 text-white">
+                  <div className="rounded-2xl bg-sky-950 p-4 text-white">
                     <div className="flex items-center gap-2 text-emerald-400">
                       <CheckCircle2 className="h-5 w-5" />
-                      <span className="text-sm font-bold">QPay төлбөр баталгаажлаа!</span>
+                      <span className="text-sm font-bold">Захиалга баталгаажлаа!</span>
                     </div>
-                    <p className="mt-2 text-xs text-sky-200">
+                    <p className="mt-1 text-xs text-sky-200">
                       Захиалгын дугаар:{' '}
-                      <strong className="font-mono text-white">{pendingOrderNumber}</strong>
+                      <strong className="font-mono text-white">
+                        {lastOrder.orderNumber}
+                      </strong>
+                    </p>
+                    <p className="mt-0.5 text-xs text-sky-300/80">
+                      {lastOrder.customerName} · {lastOrder.phone}
                     </p>
                   </div>
-                  {issuedReceipt && <EBarimtReceiptCard receipt={issuedReceipt} />}
+
+                  <EBarimtReceiptCard receipt={lastOrder.receipt} />
+
+                  <OrderStatusTracker
+                    currentStatus={lastOrder.status}
+                    onAdvanceStatus={advanceLastOrderStatus}
+                  />
                 </div>
               )}
             </div>
@@ -294,17 +413,33 @@ export function CartCheckoutDrawer() {
 
             {step === 'checkout' && (
               <div className="border-t border-slate-200 p-5">
+                <div className="space-y-1 text-xs text-slate-600">
+                  <div className="flex justify-between">
+                    <span>Барааны дүн</span>
+                    <span>{formatMNT(subtotalMnt)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Хүргэлт</span>
+                    <span>
+                      {deliveryFeeMnt === 0 ? 'Үнэгүй' : formatMNT(deliveryFeeMnt)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between border-t border-slate-200 pt-2 text-sm font-extrabold text-slate-900">
+                    <span>Төлөх дүн</span>
+                    <span>{formatMNT(grandTotalMnt)}</span>
+                  </div>
+                </div>
                 <button
                   type="button"
                   onClick={handleProceedToPayment}
-                  className="w-full cursor-pointer rounded-xl bg-sky-950 px-4 py-3 text-sm font-bold text-white transition-colors hover:bg-sky-800"
+                  className="mt-3 w-full cursor-pointer rounded-xl bg-sky-950 px-4 py-3 text-sm font-bold text-white transition-colors hover:bg-sky-800"
                 >
-                  QPay нэхэмжлэх үүсгэх ({formatMNT(subtotalMnt)})
+                  QPay нэхэмжлэх үүсгэх
                 </button>
               </div>
             )}
 
-            {step === 'done' && (
+            {step === 'receipt' && (
               <div className="border-t border-slate-200 p-5">
                 <button
                   type="button"

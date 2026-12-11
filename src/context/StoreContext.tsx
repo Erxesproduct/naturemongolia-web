@@ -9,10 +9,32 @@ import {
   type ReactNode,
 } from 'react';
 import type { Product } from '@/data/catalog';
+import {
+  ORDER_STATUS_STEPS,
+  type DeliveryZoneId,
+  type OrderStatusId,
+} from '@/data/delivery';
+import type { EBarimtReceipt } from '@/lib/ebarimt';
+import type { QPayInvoice } from '@/lib/qpay';
 
 export interface CartItem {
   product: Product;
   quantity: number;
+}
+
+export interface CompletedOrder {
+  orderNumber: string;
+  customerName: string;
+  phone: string;
+  address: string;
+  zoneId: DeliveryZoneId;
+  items: CartItem[];
+  subtotalMnt: number;
+  deliveryFeeMnt: number;
+  totalMnt: number;
+  qpayInvoice: QPayInvoice;
+  receipt: EBarimtReceipt;
+  status: OrderStatusId;
 }
 
 interface StoreContextValue {
@@ -21,6 +43,7 @@ interface StoreContextValue {
   subtotalMnt: number;
   isCartOpen: boolean;
   selectedProduct: Product | null;
+  lastOrder: CompletedOrder | null;
   openCart: () => void;
   closeCart: () => void;
   addToCart: (product: Product) => void;
@@ -28,6 +51,8 @@ interface StoreContextValue {
   removeItem: (productId: string) => void;
   clearCart: () => void;
   setSelectedProduct: (product: Product | null) => void;
+  setLastOrder: (order: CompletedOrder | null) => void;
+  advanceLastOrderStatus: () => void;
 }
 
 const StoreContext = createContext<StoreContextValue | null>(null);
@@ -36,6 +61,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<CartItem[]>([]);
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [lastOrder, setLastOrder] = useState<CompletedOrder | null>(null);
 
   const addToCart = useCallback((product: Product) => {
     setItems((prev) => {
@@ -68,6 +94,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const clearCart = useCallback(() => setItems([]), []);
 
+  const advanceLastOrderStatus = useCallback(() => {
+    setLastOrder((prev) => {
+      if (!prev) return prev;
+      const idx = ORDER_STATUS_STEPS.findIndex((s) => s.id === prev.status);
+      if (idx < 0 || idx >= ORDER_STATUS_STEPS.length - 1) return prev;
+      return { ...prev, status: ORDER_STATUS_STEPS[idx + 1].id };
+    });
+  }, []);
+
   const totalItems = useMemo(
     () => items.reduce((sum, i) => sum + i.quantity, 0),
     [items],
@@ -85,6 +120,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       subtotalMnt,
       isCartOpen,
       selectedProduct,
+      lastOrder,
       openCart: () => setIsCartOpen(true),
       closeCart: () => setIsCartOpen(false),
       addToCart,
@@ -92,6 +128,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       removeItem,
       clearCart,
       setSelectedProduct,
+      setLastOrder,
+      advanceLastOrderStatus,
     }),
     [
       items,
@@ -99,10 +137,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       subtotalMnt,
       isCartOpen,
       selectedProduct,
+      lastOrder,
       addToCart,
       updateQuantity,
       removeItem,
       clearCart,
+      advanceLastOrderStatus,
     ],
   );
 
